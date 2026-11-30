@@ -29,6 +29,17 @@ Catalog and search eval data: WANDS (Wayfair).
 - Add a TS dep: `pnpm --filter @shopsense/mcp-catalog add <pkg>` (dev-only: add `-D`)
 - Run Python in api's env: `uv run --package api python -c "..."`
 
+Database (local Postgres from `compose.yaml`; `--env-file .env` loads `DATABASE_URL` without printing it):
+
+- Start: `docker compose up -d db`
+- Migrate: `uv run --env-file .env --package api alembic -c apps/api/alembic.ini upgrade head`
+- Load WANDS: `uv run --env-file .env --package api python -m api.catalog.load_products`
+  (reads `data/wands/product.csv`)
+- Full WANDS test (excluded by default): `uv run --package api pytest -m wands`
+
+Docker must be running for the tests that need Postgres. They use testcontainers and fail, not
+skip, without it.
+
 ## Conventions
 
 - Every API response is `{ "data": ..., "meta": {...}, "error": null | {"code": str, "message": str} }`.
@@ -40,14 +51,15 @@ Catalog and search eval data: WANDS (Wayfair).
 ## Workflow
 
 - Spec first. Every change starts with `docs/specs/NNN-short-name.md`: problem, acceptance criteria,
-  and the test that proves each criterion. The spec is the first commit of the branch.
-- Branch per change: `feat/...`, `fix/...`, `chore/...`. One concern per PR, under 300 changed lines.
-- Commits use conventional format: `feat: ...`, `fix: ...`, `chore: ...`, `docs: ...`.
+  and the test that proves each criterion. A spec merges in its own PR before any code for it.
+- Branch per change: `feat/...`, `fix/...`, `chore/...`. One concern per PR. CI warns above 300
+  changed lines and fails above 400 (lockfiles excluded).
+- Commit types: `feat`, `fix`, `docs`, `chore`, `test`, `ci`, `refactor` (`type: summary`).
 - Before opening a PR: tests and lint pass with the commands above.
 
 ## Never
 
-- IMPORTANT: never commit to, push to, or merge into `main`. Work on a branch; a human merges the PR.
+- Never commit to, push to, or merge into `main`. Work on a branch; a human merges the PR.
 - Never force push.
 - Never read, print, or commit `.env`. Keys come from environment variables, documented in `.env.example`.
 - Never hardcode keys, tokens, or URLs with credentials.
