@@ -110,6 +110,7 @@ as `(none)`). Every mean is reported with its query count `n`.
 ```python
 class Retriever(Protocol):
     name: str
+
     def search(self, query: str, k: int) -> list[int]: ...  # product_ids, best first
 ```
 
