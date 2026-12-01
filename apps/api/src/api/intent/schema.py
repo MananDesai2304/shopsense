@@ -22,6 +22,23 @@ Intent = Literal[
     "other",
 ]
 
+# Intents whose filter fields describe a product to find. For every other intent the filters
+# are cleared after parsing (spec 004, Behaviour).
+SEARCH_INTENTS: frozenset[Intent] = frozenset(
+    {"product_search", "ask_clarification", "recommendation", "availability"}
+)
+
+# The fields cleared for non-search intents. product_type, product_ids and order_id are kept.
+FILTER_FIELDS: tuple[str, ...] = (
+    "color",
+    "material",
+    "exclude",
+    "size",
+    "seating_capacity",
+    "min_price",
+    "max_price",
+)
+
 
 class IntentResult(BaseModel):
     # Strict mode: every field is required with no default, "not stated" is an explicit null,

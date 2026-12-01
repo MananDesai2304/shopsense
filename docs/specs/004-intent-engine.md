@@ -7,7 +7,7 @@ Depends on 001 (the api package). First of the five engines. Ships as 004a and 0
 Every shopper message has to reach the engine that can answer it: a search, a policy answer, an
 order lookup, a human. Today nothing in `apps/api` decides that. The prototype prompt
 (`apps/scripts/intent_classifier.py`, prompt V5) lives outside the package, is gitignored
-(`scripts/` in `.gitignore`), has no tests and no eval, and hardcodes the model. If a prompt change
+(`apps/scripts/` in `.gitignore`), has no tests and no eval, and hardcodes the model. If a prompt change
 makes classification worse, we won't find out until shoppers land in the wrong place.
 
 The prototype stays where it is in `apps/scripts/` (gitignored) and is never imported. Once 004a

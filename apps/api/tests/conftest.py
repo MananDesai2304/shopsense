@@ -1,11 +1,14 @@
-"""Shared database fixtures: a throwaway Postgres (testcontainers) with Alembic migrations.
+"""Shared fixtures.
 
-These need Docker. If Docker is not running, the tests that use them fail rather than skip.
+- A guard (autouse) that keeps every test off the OpenAI API (spec 004).
+- A throwaway Postgres (testcontainers) with Alembic migrations. These need Docker. If Docker
+  is not running, the tests that use them fail rather than skip.
 """
 
 from collections.abc import Iterator
 from pathlib import Path
 
+import openai
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -13,6 +16,23 @@ from sqlalchemy import Engine, create_engine
 from testcontainers.community.postgres import PostgresContainer
 
 ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
+
+
+class RealClientBlocked(RuntimeError):
+    """Raised when a test tries to build a real OpenAI client."""
+
+
+def _blocked_client(*_args, **_kwargs):
+    raise RealClientBlocked(
+        "tests must not call the OpenAI API; pass a FakeClient instead"
+    )
+
+
+@pytest.fixture(autouse=True)
+def no_openai(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches OpenAI: the key is removed and the client constructor raises."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(openai, "OpenAI", _blocked_client)
 
 
 @pytest.fixture(scope="session")
