@@ -1,5 +1,10 @@
-"""Spec 005a: eval data loaders and metrics. Criterion numbers refer to the spec. No database."""
+"""Spec 005a/005b: eval data, metrics and harness. Criterion numbers refer to the spec.
 
+No database: the harness runs on the fixtures with in-test retrievers.
+"""
+
+import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -12,7 +17,14 @@ from api.search_eval.data import (
     load_labels,
     load_queries,
 )
-from api.search_eval.metrics import Mean, aggregate, ndcg_at_k, recall_at_k
+from api.search_eval.harness import ContractError, run_eval
+from api.search_eval.metrics import (
+    Mean,
+    aggregate,
+    labelled_at_k,
+    ndcg_at_k,
+    recall_at_k,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -116,3 +128,105 @@ def _write(tmp_path: Path, *lines: list[str]) -> Path:
 def test_load_rejects_bad_files(tmp_path, loader, lines, match):  # 12
     with pytest.raises(DataError, match=match):
         loader(_write(tmp_path, *lines))
+
+
+@pytest.mark.parametrize(
+    ("ranking", "labels", "expected"),
+    [
+        pytest.param(["a", "x", "c"], {"a": 0, "c": 2}, 2 / 3, id="irrelevant_counts"),
+        pytest.param(["a"], {"a": 1, "b": 2}, 1.0, id="short_ranking"),
+        pytest.param(["x"] * 10 + ["a"], {"a": 2}, 0.0, id="cutoff"),
+        pytest.param([], {"a": 2}, None, id="empty_ranking"),
+    ],
+)
+def test_labelled(
+    ranking, labels, expected
+):  # labelled@10, share of the returned top 10
+    result = labelled_at_k(ranking, labels)
+    assert result == (None if expected is None else pytest.approx(expected))
+
+
+QUERIES = load_queries(FIXTURES / "queries_sample.tsv")
+LABELS = load_labels(FIXTURES / "labels_sample.tsv")
+
+
+class Fixed:
+    name = "fixed"
+
+    def __init__(self, ids: list[int]):
+        self.search = lambda query, k: ids
+
+
+class Oracle:
+    """Returns each query's labelled products by gain, highest first."""
+
+    name = "oracle"
+
+    def __init__(self):
+        self.config = {"source": "labels"}
+        self.gains = {q.text: LABELS[q.query_id] for q in QUERIES}
+
+    def search(self, query: str, k: int) -> list[int]:
+        gains = self.gains[query]
+        return sorted(gains, key=lambda pid: (-gains[pid], pid))[:k]
+
+
+@pytest.mark.parametrize(
+    ("ids", "match"),
+    [
+        (list(range(21)), "returned 21 ids, more than k=20"),
+        ([7, 8, 7], r"repeated ids: \[7\]"),
+    ],
+)
+def test_harness_enforces_contract(tmp_path, ids, match):  # 13
+    with pytest.raises(ContractError, match=match):
+        run_eval(Fixed(ids), QUERIES, LABELS, tmp_path)
+    assert list(tmp_path.iterdir()) == []  # nothing written
+
+
+def test_run_with_oracle(tmp_path):  # 14
+    result = run_eval(Oracle(), QUERIES, LABELS, tmp_path / "out")
+    files = sorted((tmp_path / "out").iterdir())
+    assert [p.name for p in files] == ["oracle.json", "oracle.summary.json"]
+    rows, text = json.loads(files[0].read_text()), files[1].read_text()
+    summary = json.loads(text)
+    assert (rows, summary) == (result.rows, result.summary)
+
+    assert [row["query_id"] for row in rows] == [0, 1, 2]
+    assert list(rows[0]) == [
+        "query_id",
+        "query",
+        "query_class",
+        "ndcg@10",
+        "recall@20",
+        "labelled@10",
+        "top_20",
+    ]
+    assert rows[0]["top_20"] == [10, 11, 12]
+
+    assert list(summary) == [
+        "retriever",
+        "config",
+        "git_commit",
+        "timestamp",
+        "data",
+        "overall",
+        "per_class",
+    ]
+    assert (summary["retriever"], summary["config"]) == ("oracle", {"source": "labels"})
+    assert datetime.fromisoformat(summary["timestamp"]).utcoffset().total_seconds() == 0
+    assert summary["data"] == {"queries": 3, "labelled_pairs": 5}
+    # Query 1 has no Exact label and query 2 only Irrelevant, so they are not scored.
+    assert summary["overall"] == {
+        "ndcg@10": {"mean": 1.0, "n": 2},
+        "recall@20": {"mean": 1.0, "n": 1},
+        "labelled@10": {"mean": 1.0, "n": 3},
+    }
+    assert list(summary["per_class"]) == ["(none)", "Massage Chairs", "Sofas"]
+    assert summary["per_class"]["Sofas"] == {
+        "queries": 1,
+        "ndcg@10": {"mean": 1.0, "n": 1},
+        "recall@20": {"mean": None, "n": 0},
+        "labelled@10": {"mean": 1.0, "n": 1},
+    }
+    assert "top_20" not in text and "query_id" not in text  # no per-query rows

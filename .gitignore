@@ -8,3 +8,7 @@ data/
 *.pyc
 .DS_Store
 apps/scripts/
+
+# Search eval: per-query results stay local, summaries are committed (spec 005)
+evals/results/search/*.json
+!evals/results/search/*.summary.json

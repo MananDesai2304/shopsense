@@ -1,4 +1,4 @@
-"""nDCG@k, recall@k and their means (spec 005). A score of None means "not scored"."""
+"""nDCG@k, recall@k, labelled@k and their means (spec 005). A score of None means "not scored"."""
 
 import math
 from collections import defaultdict
@@ -40,6 +40,16 @@ def recall_at_k[T: Hashable](
     if not exact:
         return None
     return len(exact.intersection(ranking[:k])) / min(len(exact), k)
+
+
+def labelled_at_k[T: Hashable](
+    ranking: Sequence[T], labels: Mapping[T, int], k: int = 10
+) -> float | None:
+    """Share of the top k with any label, Irrelevant included. Shows the unlabelled = 0 bias."""
+    top = ranking[:k]
+    if not top:
+        return None
+    return sum(product in labels for product in top) / len(top)
 
 
 def mean(scores: Iterable[float | None]) -> Mean:
