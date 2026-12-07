@@ -1,4 +1,4 @@
-"""Spec 005a/005b: eval data, metrics and harness. Criterion numbers refer to the spec.
+"""Spec 005a/005b: eval data, metrics, harness and CLI. Criterion numbers refer to the spec.
 
 No database: the harness runs on the fixtures with in-test retrievers.
 """
@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from api.search_eval.__main__ import main
 from api.search_eval.data import (
     LABEL_HEADER,
     QUERY_HEADER,
@@ -25,6 +26,7 @@ from api.search_eval.metrics import (
     ndcg_at_k,
     recall_at_k,
 )
+from api.search_eval.retriever import RETRIEVERS
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -230,3 +232,20 @@ def test_run_with_oracle(tmp_path):  # 14
         "labelled@10": {"mean": 1.0, "n": 1},
     }
     assert "top_20" not in text and "query_id" not in text  # no per-query rows
+
+
+@pytest.mark.parametrize(
+    ("retriever", "files", "message"),
+    [
+        ("nope", [], "unknown retriever 'nope'; known: stub"),
+        ("stub", [], "data file not found: {d}/query.csv, {d}/label.csv"),
+        ("stub", ["query.csv"], "data file not found: {d}/label.csv"),
+    ],
+)
+def test_cli_errors(tmp_path, monkeypatch, capsys, retriever, files, message):  # 15
+    monkeypatch.setitem(RETRIEVERS, "stub", lambda engine: pytest.fail("built"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    for name in files:
+        (tmp_path / name).write_text("\t".join(QUERY_HEADER) + "\n")
+    assert main(["--retriever", retriever, "--data", str(tmp_path)]) == 1
+    assert capsys.readouterr().err == f"error: {message.format(d=tmp_path)}\n"
