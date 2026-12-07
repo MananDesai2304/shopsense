@@ -232,6 +232,12 @@ def test_run_with_oracle(tmp_path):  # 14
         "labelled@10": {"mean": 1.0, "n": 1},
     }
     assert "top_20" not in text and "query_id" not in text  # no per-query rows
+    lines = text.splitlines()  # top-level keys indented, then one line per class
+    assert lines[1] == '  "retriever": "oracle",'
+    start = lines.index('  "per_class": {')
+    class_lines = lines[start + 1 : lines.index("  }", start)]
+    parsed = [json.loads("{" + line.rstrip(",") + "}") for line in class_lines]
+    assert [next(iter(p)) for p in parsed] == list(summary["per_class"])
 
 
 @pytest.mark.parametrize(
