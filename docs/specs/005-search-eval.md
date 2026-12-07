@@ -179,8 +179,9 @@ Each run writes two files to `evals/results/search/`, overwriting the previous r
 
 - `<retriever>.summary.json` (**committed**): retriever name and config, git commit, UTC
   timestamp, data counts, and overall and per-class means of `ndcg@10`, `recall@20` and
-  `labelled@10`, each with `n`. It is small; commit the summary only when a score changes (the
-  timestamp and git commit change on every run).
+  `labelled@10`, each with `n`. Each top-level key is indented and each entry under it (a class,
+  a metric) is one line, so the file stays small (about 215 lines). Commit it only when a score
+  changes (the timestamp and git commit change on every run).
 - `<retriever>.json` (**gitignored**): one row per query with `query_id`, `query`, `query_class`,
   `ndcg@10`, `recall@20`, `labelled@10` and the top-20 ids. Use it to diff two runs locally.
 
@@ -188,7 +189,7 @@ Each run writes two files to `evals/results/search/`, overwriting the previous r
 
 | Retriever | nDCG@10 | recall@20 | labelled@10 | Measured |
 | --- | --- | --- | --- | --- |
-| bm25 (`bm25s`, 4 fields) | TODO | TODO | TODO | TODO (005c) |
+| bm25 (`bm25s`, 4 fields) | 0.691 | 0.612 | 0.83 | 2026-12-07 (005c) |
 
 Each new retriever adds a row here. The comparison and the decision go in decision record 0001
 (2026-12-03).

@@ -55,12 +55,28 @@ def run_eval(
         rows.append(row | scores | {"top_20": list(ranking)})
     summary = _summary(retriever, labels, rows)
     out_dir.mkdir(parents=True, exist_ok=True)
-    for path, data in (
-        (f"{retriever.name}.json", rows),
-        (f"{retriever.name}.summary.json", summary),
+    for path, content in (
+        (f"{retriever.name}.json", json.dumps(rows, indent=2) + "\n"),
+        (f"{retriever.name}.summary.json", _summary_text(summary)),
     ):
-        (out_dir / path).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        (out_dir / path).write_text(content, encoding="utf-8")
     return EvalResult(rows, summary, search_ms)
+
+
+def _summary_text(summary: dict[str, Any]) -> str:
+    """JSON with each top-level key indented and each entry under it on one line.
+
+    One line per class (and per metric) keeps the committed file small and its diffs readable.
+    """
+    lines = []
+    for key, value in summary.items():
+        if isinstance(value, dict) and value:
+            inner = [f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in value.items()]
+            value_text = "{\n" + ",\n".join(inner) + "\n  }"
+        else:
+            value_text = json.dumps(value)
+        lines.append(f"  {json.dumps(key)}: {value_text}")
+    return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
 def _summary(retriever: Retriever, labels: Labels, rows: list[dict]) -> dict[str, Any]:
