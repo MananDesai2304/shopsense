@@ -5,6 +5,8 @@ from typing import Protocol
 
 from sqlalchemy import Engine
 
+from api.retrieval.bm25 import bm25_factory
+
 
 class Retriever(Protocol):
     """Ranks products for a query. An optional ``config`` dict is copied into the summary."""
@@ -20,4 +22,6 @@ type Factory = Callable[[Engine], Retriever]  # loads what it needs through the 
 
 RETRIEVERS: dict[
     str, Factory
-] = {}  # names the CLI can run; each retriever spec adds one
+] = {  # names the CLI can run; each retriever spec adds one
+    "bm25": bm25_factory,
+}
