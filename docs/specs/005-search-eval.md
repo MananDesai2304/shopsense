@@ -103,7 +103,9 @@ recall@20 = |top 20 ∩ Exact| / min(|Exact|, 20), or "not scored" when there is
 **Aggregation.** The mean over scored queries, overall and per `query_class` (empty class shown
 as `(none)`). Every mean is reported with its query count `n`.
 
-**Diagnostic.** `labelled@10`, the share of the top 10 with any label, shows the "unlabelled = 0" bias.
+**Diagnostic.** `labelled@10`, the share of the results returned (up to 10) with any label, shows the
+"unlabelled = 0" bias. The denominator is the number of results returned, not 10; an empty result
+is "not scored".
 
 ## Retriever interface
 
@@ -156,7 +158,8 @@ uv run --env-file .env --package api python -m api.search_eval --retriever bm25 
 ```
 
 `--data` defaults to `data/wands/` resolved from the repo root. Exit 0 on a completed run and 1 on
-any error (missing file, bad header, unknown retriever, retriever contract broken). No pass bar.
+any error (missing file, bad header, unknown retriever, retriever contract broken). A missing
+`--retriever` exits 2 (argparse usage error). No pass bar.
 
 Stdout:
 
@@ -176,7 +179,8 @@ Each run writes two files to `evals/results/search/`, overwriting the previous r
 
 - `<retriever>.summary.json` (**committed**): retriever name and config, git commit, UTC
   timestamp, data counts, and overall and per-class means of `ndcg@10`, `recall@20` and
-  `labelled@10`, each with `n`. It is small and changes only when a score changes.
+  `labelled@10`, each with `n`. It is small; commit the summary only when a score changes (the
+  timestamp and git commit change on every run).
 - `<retriever>.json` (**gitignored**): one row per query with `query_id`, `query`, `query_class`,
   `ndcg@10`, `recall@20`, `labelled@10` and the top-20 ids. Use it to diff two runs locally.
 
