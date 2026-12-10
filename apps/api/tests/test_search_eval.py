@@ -243,7 +243,7 @@ def test_run_with_oracle(tmp_path):  # 14
 @pytest.mark.parametrize(
     ("retriever", "files", "message"),
     [
-        ("nope", [], "unknown retriever 'nope'; known: bm25, stub"),
+        ("nope", [], "unknown retriever 'nope'; known: bm25, stub, vector"),
         ("stub", [], "data file not found: {d}/query.csv, {d}/label.csv"),
         ("stub", ["query.csv"], "data file not found: {d}/label.csv"),
     ],

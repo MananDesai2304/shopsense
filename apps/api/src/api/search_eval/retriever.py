@@ -6,6 +6,7 @@ from typing import Protocol
 from sqlalchemy import Engine
 
 from api.retrieval.bm25 import bm25_factory
+from api.retrieval.vector import vector_factory
 
 
 class Retriever(Protocol):
@@ -24,4 +25,5 @@ RETRIEVERS: dict[
     str, Factory
 ] = {  # names the CLI can run; each retriever spec adds one
     "bm25": bm25_factory,
+    "vector": vector_factory,
 }
