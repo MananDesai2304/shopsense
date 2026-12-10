@@ -36,6 +36,9 @@ CORPUS = [  # (product_id, name, product_class, category_hierarchy, description)
 ]
 VOCAB = [f"word{n}" for n in range(30)]
 PGVECTOR_VERSION = text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+HAS_ITERATIVE_SCAN = text(
+    "SELECT EXISTS (SELECT 1 FROM pg_settings WHERE name = 'hnsw.iterative_scan')"
+)
 EXPLAIN = text(f"EXPLAIN {SEARCH.text}").bindparams(bindparam("q", type_=Vector(DIMS)))
 INSERT = text(
     "INSERT INTO products (product_id, name, product_class, category_hierarchy,"
@@ -108,21 +111,29 @@ def test_vector_depth(
             ids = retriever.search("word1 word2", 100)
             q = FakeEmbedder.vector(query_text("word1 word2"))
             params = {"q": q, "k": 100}
-            # Without SET LOCAL, pgvector's default ef_search of 40 applies.
-            with no_seqscan.connect() as conn:
+            # The control sets the cap itself rather than trusting the server's defaults.
+            with no_seqscan.begin() as conn:
                 version = conn.execute(PGVECTOR_VERSION).scalar_one()
+                conn.execute(text("SELECT '[1]'::vector"))  # load pgvector's settings
+                conn.execute(text("SET LOCAL hnsw.ef_search = 40"))
+                # Iterative scans (0.8+) go past ef_search; older servers lack the setting.
+                if iterative := conn.execute(HAS_ITERATIVE_SCAN).scalar_one():
+                    conn.execute(text("SET LOCAL hnsw.iterative_scan = off"))
                 plan = "\n".join(conn.execute(EXPLAIN, params).scalars())
                 capped = conn.execute(SEARCH, params).all()
     finally:
         no_seqscan.dispose()
     uses_hnsw = "products_embedding_hnsw" in plan
-    print(f"pgvector {version}; HNSW index used: {uses_hnsw}\n{plan}")
+    print(
+        f"pgvector {version}; HNSW index used: {uses_hnsw};"
+        f" iterative_scan set off: {iterative}\n{plan}"
+    )
     assert EF_SEARCH > 100
     assert len(ids) == len(set(ids)) == 100
     # The ef_search cap only exists on an HNSW scan. If the planner chose another plan (it is
     # free to, and pgvector versions cost the index differently), the control proves nothing.
     if uses_hnsw:
-        assert len(capped) < 100  # about 40: the setting is what lifts the cap
+        assert len(capped) < 100  # about 40: ef_search = 200 is what lifts the cap
 
 
 def test_vector_requires_embeddings(migrated_db: Engine) -> None:  # 33

@@ -18,6 +18,8 @@ from sqlalchemy import Engine, create_engine
 from testcontainers.community.postgres import PostgresContainer
 
 ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
+# Pinned: the floating pg16 tag moved to pgvector 1.0.0, which changed results under CI.
+PGVECTOR_IMAGE = "pgvector/pgvector:0.8.7-pg16"
 
 
 class RealClientBlocked(RuntimeError):
@@ -57,7 +59,7 @@ def no_google(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="session")
 def postgres_url() -> Iterator[str]:
-    with PostgresContainer("pgvector/pgvector:pg16", driver="psycopg") as pg:
+    with PostgresContainer(PGVECTOR_IMAGE, driver="psycopg") as pg:
         yield pg.get_connection_url()
 
 
