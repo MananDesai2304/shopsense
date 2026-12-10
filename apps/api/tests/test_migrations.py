@@ -2,7 +2,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, inspect, text
 
-# (column_name, udt_name, is_nullable) in table order, as spec 002a defines it.
+# (column_name, udt_name, is_nullable) in table order: spec 002a, then 006's embedding.
 EXPECTED_COLUMNS = [
     ("product_id", "int4", "NO"),
     ("name", "text", "NO"),
@@ -15,6 +15,7 @@ EXPECTED_COLUMNS = [
     ("rating_count", "int4", "YES"),
     ("average_rating", "numeric", "YES"),
     ("review_count", "int4", "YES"),
+    ("embedding", "vector", "YES"),
 ]
 
 
@@ -55,3 +56,24 @@ def test_migration_downgrade_drops_products_table(
     command.downgrade(alembic_cfg, "base")
 
     assert not inspect(migrated_db).has_table("products")
+
+
+def test_migration_adds_embedding(migrated_db: Engine, alembic_cfg: Config):  # 006: 29
+    type_sql = text(
+        "SELECT format_type(atttypid, atttypmod) FROM pg_attribute"
+        " WHERE attrelid = 'products'::regclass AND attname = 'embedding'"
+    )
+    index_sql = text(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'products_embedding_hnsw'"
+    )
+    with migrated_db.connect() as conn:
+        assert conn.scalar(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'"))
+        assert conn.scalar(type_sql) == "vector(1536)"
+        assert "USING hnsw (embedding vector_cosine_ops)" in conn.scalar(index_sql)
+
+    command.downgrade(alembic_cfg, "0001")
+
+    columns = {c["name"] for c in inspect(migrated_db).get_columns("products")}
+    assert "embedding" not in columns
+    with migrated_db.connect() as conn:
+        assert conn.scalar(index_sql) is None
