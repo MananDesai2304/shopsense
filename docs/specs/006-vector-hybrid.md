@@ -124,9 +124,9 @@ requests, and throughput comes from running them in parallel. `embed_texts` hand
 chunks of at most 100 texts and commits each finished chunk to the cache. `VertexEmbedder.embed`
 sends a chunk's texts as separate `embed_content` calls from a thread pool (8 workers), each call
 with one `Content`, and returns the vectors in input order. 8 workers stay far below the
-60,000 requests/min quota. The pre-check did not time the calls, so the wall time is unmeasured.
-006c's first run records it. Errors 429 and 5xx retry per call with exponential backoff, 5
-attempts at most, then the run stops. Every finished chunk is already in the cache.
+60,000 requests/min quota. 006c's first run took 3,467.9 s for 42,994 calls (see Storage).
+Errors 429 and 5xx retry per call with exponential backoff, 5 attempts at most, then the run
+stops. Every finished chunk is already in the cache.
 
 **Cache.** Table `vectors(model, dims, key, text_sha256, vector BLOB, created_at)`, primary key
 `(model, dims, key, text_sha256)`. `key` is `product:<product_id>` or `query`. The vector is
@@ -215,6 +215,8 @@ Stdout: `products 42994   cached 0   embedded 42994   calls 42994   est. tokens 
 Exit 0 on success. Exit 1 on any error: no `DATABASE_URL`, no ADC, `GOOGLE_CLOUD_PROJECT` unset,
 retries exhausted, or a vector check failed.
 
+**First run (006c):** 42,994 products, 42,994 calls, 3,467.9 s wall time, est. $1.15.
+
 ## Retrievers
 
 **`vector`.** The factory builds `VertexEmbedder` (ADC, `GOOGLE_CLOUD_PROJECT`,
@@ -260,10 +262,14 @@ Run order: migrate, then `embed_products` (pays for products), then
 | Retriever | nDCG@10 | recall@20 | labelled@10 | Cabinet and Drawer Pulls nDCG / recall | Sofa & Console Tables nDCG / recall | Measured |
 | --- | --- | --- | --- | --- | --- | --- |
 | bm25 | 0.691 | 0.612 | 0.83 | 0.305 / 0.063 | 0.483 / 0.100 | 2026-12-07 (005c) |
-| vector | | | | | | (006d) |
+| vector | 0.741 | 0.683 | 0.84 | 0.559 / 0.738 | 0.814 / 0.625 | 2026-12-10 (006d) |
 | hybrid | | | | | | (006e) |
 
 n for every row: nDCG 479, recall 379. Pulls: 5 and 4. Sofa & Console: 5 and 2.
+
+Search latency, vector: first run p50 589 ms / p95 701 ms (includes embedding each query
+through Vertex); cached run p50 9 ms / p95 22 ms (query embeddings from cache, so this is
+pgvector search alone).
 
 **Target:** hybrid beats bm25 on both nDCG@10 and recall@20. No test enforces this, because the
 numbers can't be known before the run. If hybrid misses, the retrievers still merge, the table
@@ -323,9 +329,11 @@ database. 006e depends on 006d.
 - **Pricing is unconfirmed for Vertex.** The estimate uses Gemini API prices. Check Cloud Billing
   after `embed_products`. The cache means the charge happens once.
 - **42,994 requests, not 430.** One text per call makes the run's wall time depend on per-call
-  latency and the worker count. Neither is measured yet. If 8 workers is slow, raise the count:
-  quota allows far more. If it is still slow, Vertex batch prediction (a JSONL in Cloud Storage,
-  up to 1M rows per job) is the fallback. That needs its own small spec for the bucket.
+  latency and the worker count. Measured in 006c: 3,467.9 s (about 58 min) with 8 workers, so
+  about 0.65 s per call (derived: wall time ÷ calls × 8 workers, assuming all workers stayed
+  busy); query latency is in the Results note. If 8 workers is slow, raise the count: quota
+  allows far more. If it is still slow, Vertex batch prediction (a JSONL in Cloud Storage, up to
+  1M rows per job) is the fallback. That needs its own small spec for the bucket.
 - **SDK behaviour can change.** The pre-check ran google-genai 2.33.0. A newer SDK could start
   accepting several contents per call, or send a plain list of strings as one combined vector
   (what the Gemini Developer API does). Criterion 25's count check fails loudly if a call ever
