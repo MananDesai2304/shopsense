@@ -1,0 +1,132 @@
+"""Spec 006d, criteria 31-34: the vector retriever. Needs Docker (testcontainers).
+
+Products are inserted directly, then embedded with FakeEmbedder through embed_products, as the
+real run does with Vertex. No test reaches Google: the no_google guard blocks genai.Client.
+"""
+
+import random
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from fakes import FakeEmbedder
+from sqlalchemy import Engine, create_engine, text
+
+from api.embeddings.cache import VectorCache
+from api.embeddings.embed_products import embed_products
+from api.embeddings.text import query_text
+from api.retrieval.vector import (
+    EF_SEARCH,
+    SEARCH,
+    MissingEmbeddingsError,
+    VectorRetriever,
+    vector_factory,
+)
+from api.search_eval.retriever import RETRIEVERS
+
+CORPUS = [  # (product_id, name, product_class, category_hierarchy, description)
+    (1, "grey linen sofa", "Sofas", "Living Room / Sofas", "A sofa in grey linen."),
+    (2, "blue velvet sofa", "Sofas", "Living Room / Sofas", "Plush and soft."),
+    (3, "oak dining chair", "Dining Chairs", "Dining", None),
+    (4, "brass floor lamp", "Floor Lamps", None, "Reading lamp, walnut base."),
+    (5, "wool area rug", None, "Rugs / Area Rugs", "Hand-tufted wool."),
+]
+VOCAB = [f"word{n}" for n in range(30)]
+INSERT = text(
+    "INSERT INTO products (product_id, name, product_class, category_hierarchy,"
+    " description, features_raw) VALUES (:id, :name, :cls, :cat, :desc, '')"
+)
+
+
+def _insert(engine: Engine, rows: list[tuple]) -> None:
+    keys = ("id", "name", "cls", "cat", "desc")
+    with engine.begin() as conn:
+        conn.execute(INSERT, [dict(zip(keys, r, strict=True)) for r in rows])
+
+
+def _retriever(
+    engine: Engine, rows: list[tuple], cache: Path, queries: FakeEmbedder | None = None
+) -> VectorRetriever:
+    """Insert and embed the rows, then build the retriever through the factory."""
+    _insert(engine, rows)
+    with closing(VectorCache(cache)) as c:
+        embed_products(engine, FakeEmbedder(), c)
+    return vector_factory(engine, embedder=queries or FakeEmbedder(), cache_path=cache)
+
+
+@pytest.fixture
+def vector(migrated_db: Engine, tmp_path: Path) -> Iterator[VectorRetriever]:
+    with closing(_retriever(migrated_db, CORPUS, tmp_path / "c.sqlite")) as r:
+        yield r
+
+
+def test_vector_ranks(vector: VectorRetriever) -> None:  # 31
+    assert vector.search("blue velvet sofa", 5)[0] == 2
+    assert len(vector.search("blue velvet sofa", 2)) == 2  # k honoured
+    every = vector.search("sofa", 5)
+    assert sorted(every) == [1, 2, 3, 4, 5]  # distinct ids, the whole catalog
+    assert vector.search("sofa", 0) == []
+    assert RETRIEVERS["vector"] is vector_factory
+    assert vector.config["query_text"] == "task: search result | query: {query}"
+    assert (vector.config["distance"], vector.config["hnsw"]["ef_search"]) == (
+        "cosine",
+        200,
+    )
+
+
+def test_vector_query_cached(migrated_db: Engine, tmp_path: Path) -> None:
+    fake = FakeEmbedder()
+    with closing(_retriever(migrated_db, CORPUS, tmp_path / "c.sqlite", fake)) as r:
+        r.search("blue velvet sofa", 5)
+        r.search("blue velvet sofa", 5)  # a cache hit: no second call
+    assert fake.calls == [[query_text("blue velvet sofa")]]
+
+
+def test_vector_depth(
+    migrated_db: Engine, postgres_url: str, tmp_path: Path
+) -> None:  # 32
+    # Varied texts: near-equal distances everywhere would leave the HNSW graph poorly linked.
+    rng = random.Random(0)
+    rows = [(i, " ".join(rng.sample(VOCAB, 4)), None, None, None) for i in range(150)]
+    _insert(migrated_db, rows)
+    with closing(VectorCache(tmp_path / "c.sqlite")) as c:
+        embed_products(migrated_db, FakeEmbedder(), c)
+    # No seq scan, so at 150 rows the planner must use the HNSW index and its ef_search cap.
+    no_seqscan = create_engine(
+        postgres_url, connect_args={"options": "-c enable_seqscan=off"}
+    )
+    try:
+        retriever = vector_factory(
+            no_seqscan, embedder=FakeEmbedder(), cache_path=tmp_path / "c.sqlite"
+        )
+        with closing(retriever):
+            ids = retriever.search("word1 word2", 100)
+            q = FakeEmbedder.vector(query_text("word1 word2"))
+            # Without SET LOCAL, pgvector's default ef_search of 40 applies.
+            with no_seqscan.connect() as conn:
+                capped = conn.execute(SEARCH, {"q": q, "k": 100}).all()
+    finally:
+        no_seqscan.dispose()
+    assert EF_SEARCH > 100
+    # The index is in use (about 40 rows, not 100), so the setting is what lifts the cap.
+    assert len(capped) < 100
+    assert len(ids) == len(set(ids)) == 100
+
+
+def test_vector_requires_embeddings(migrated_db: Engine) -> None:  # 33
+    _insert(migrated_db, CORPUS)
+    # Checked before the cache or a Google client is built: no_google would raise otherwise.
+    with pytest.raises(MissingEmbeddingsError) as exc:
+        vector_factory(migrated_db)
+    message = str(exc.value)
+    assert message.startswith("5 products have no embedding")
+    assert "python -m api.embeddings.embed_products" in message
+
+
+def test_vector_deterministic(migrated_db: Engine, tmp_path: Path) -> None:  # 34
+    twins = [(9, "teak stool", None, None, None), (7, "teak stool", None, None, None)]
+    with closing(_retriever(migrated_db, twins + CORPUS, tmp_path / "c.sqlite")) as r:
+        first = r.search("teak stool", 7)
+        assert first[:2] == [7, 9]  # equal distances: product_id ascending
+        assert r.search("teak stool", 7) == first
