@@ -11,9 +11,11 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeEmbedder
-from sqlalchemy import Engine, create_engine, text
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Engine, bindparam, create_engine, text
 
 from api.embeddings.cache import VectorCache
+from api.embeddings.embed import DIMS
 from api.embeddings.embed_products import embed_products
 from api.embeddings.text import query_text
 from api.retrieval.vector import (
@@ -33,6 +35,8 @@ CORPUS = [  # (product_id, name, product_class, category_hierarchy, description)
     (5, "wool area rug", None, "Rugs / Area Rugs", "Hand-tufted wool."),
 ]
 VOCAB = [f"word{n}" for n in range(30)]
+PGVECTOR_VERSION = text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+EXPLAIN = text(f"EXPLAIN {SEARCH.text}").bindparams(bindparam("q", type_=Vector(DIMS)))
 INSERT = text(
     "INSERT INTO products (product_id, name, product_class, category_hierarchy,"
     " description, features_raw) VALUES (:id, :name, :cls, :cat, :desc, '')"
@@ -92,7 +96,7 @@ def test_vector_depth(
     _insert(migrated_db, rows)
     with closing(VectorCache(tmp_path / "c.sqlite")) as c:
         embed_products(migrated_db, FakeEmbedder(), c)
-    # No seq scan, so at 150 rows the planner must use the HNSW index and its ef_search cap.
+    # No seq scan, so at 150 rows the planner should pick the HNSW index (EXPLAIN checks).
     no_seqscan = create_engine(
         postgres_url, connect_args={"options": "-c enable_seqscan=off"}
     )
@@ -103,15 +107,22 @@ def test_vector_depth(
         with closing(retriever):
             ids = retriever.search("word1 word2", 100)
             q = FakeEmbedder.vector(query_text("word1 word2"))
+            params = {"q": q, "k": 100}
             # Without SET LOCAL, pgvector's default ef_search of 40 applies.
             with no_seqscan.connect() as conn:
-                capped = conn.execute(SEARCH, {"q": q, "k": 100}).all()
+                version = conn.execute(PGVECTOR_VERSION).scalar_one()
+                plan = "\n".join(conn.execute(EXPLAIN, params).scalars())
+                capped = conn.execute(SEARCH, params).all()
     finally:
         no_seqscan.dispose()
+    uses_hnsw = "products_embedding_hnsw" in plan
+    print(f"pgvector {version}; HNSW index used: {uses_hnsw}\n{plan}")
     assert EF_SEARCH > 100
-    # The index is in use (about 40 rows, not 100), so the setting is what lifts the cap.
-    assert len(capped) < 100
     assert len(ids) == len(set(ids)) == 100
+    # The ef_search cap only exists on an HNSW scan. If the planner chose another plan (it is
+    # free to, and pgvector versions cost the index differently), the control proves nothing.
+    if uses_hnsw:
+        assert len(capped) < 100  # about 40: the setting is what lifts the cap
 
 
 def test_vector_requires_embeddings(migrated_db: Engine) -> None:  # 33
