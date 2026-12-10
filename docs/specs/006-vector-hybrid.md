@@ -182,6 +182,13 @@ also confirmed `GOOGLE_CLOUD_LOCATION=us`. The repo will lock a newer google-gen
 006b re-runs this script with the repo's version (`uv run --package api python ...`) and updates
 this section if the behaviour differs.
 
+**Re-run, 2026-12-10, google-genai 3.9.0 (the locked version).** PASS at `us`, 3 vectors of 1536,
+L2 norms 1.000000 / 1.000001 / 1.000000. One difference: 3.9.0 accepts several `Content`s per
+`embed_content` call and returns one vector per text (cosine 1.0 / 0.9993 / 1.0 against single
+calls); 2.33.0 refused. Decision: keep one text per call (criterion 28). Batching is a later
+optimisation and needs a measured request count first, since we do not know if 3.9.0 sends one
+request or loops on the client.
+
 ## Storage
 
 Migration `0002`:
