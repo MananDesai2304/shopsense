@@ -12,12 +12,13 @@ from pathlib import Path
 import pytest
 from fakes import FakeEmbedder
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Engine, bindparam, create_engine, text
+from sqlalchemy import Engine, bindparam, create_engine, event, text
 
 from api.embeddings.cache import VectorCache
 from api.embeddings.embed import DIMS
 from api.embeddings.embed_products import embed_products
 from api.embeddings.text import query_text
+from api.retrieval import vector as vector_module
 from api.retrieval.vector import (
     EF_SEARCH,
     SEARCH,
@@ -134,6 +135,42 @@ def test_vector_depth(
     # free to, and pgvector versions cost the index differently), the control proves nothing.
     if uses_hnsw:
         assert len(capped) < 100  # about 40: ef_search = 200 is what lifts the cap
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "not_listed"])
+def test_vector_iterative_scan_off(
+    migrated_db: Engine,
+    postgres_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    listed: bool,
+) -> None:
+    if not listed:  # an older pgvector: pg_settings has no such row
+        monkeypatch.setattr(vector_module, "HAS_ITERATIVE_SCAN", text("SELECT false"))
+    cache = tmp_path / "c.sqlite"
+    _retriever(migrated_db, CORPUS, cache).close()
+    # A session default other than off, so only the retriever's own SET can turn it off.
+    engine = create_engine(
+        postgres_url,
+        connect_args={"options": "-c hnsw.iterative_scan=relaxed_order"},
+    )
+    seen: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def spy(conn, cursor, statement, *_):
+        if "<=>" in statement:  # the search, inside its transaction
+            with conn.connection.cursor() as other:
+                other.execute("SHOW hnsw.iterative_scan")
+                seen.append(other.fetchone()[0])
+
+    try:
+        r = vector_factory(engine, embedder=FakeEmbedder(), cache_path=cache)
+        with closing(r):
+            engine.dispose()  # a new connection, which has not loaded pgvector yet
+            assert r.search("blue velvet sofa", 5)[0] == 2
+    finally:
+        engine.dispose()
+    assert seen == ["off" if listed else "relaxed_order"]
 
 
 def test_vector_requires_embeddings(migrated_db: Engine) -> None:  # 33

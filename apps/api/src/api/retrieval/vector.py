@@ -3,6 +3,7 @@
 The query is embedded as query_text(query) through embed_texts, so a query seen before is a
 cache hit. Each search runs in its own transaction with SET LOCAL hnsw.ef_search = 200: HNSW
 returns at most ef_search rows (pgvector's default is 40), which would cut hybrid's top-100.
+It also sets hnsw.iterative_scan = off, so a server default cannot change the results.
 Equal distances rank by product_id ascending, sorted in Python so the SQL keeps the index.
 """
 
@@ -30,6 +31,11 @@ SEARCH = text(
     "SELECT product_id, embedding <=> CAST(:q AS vector) AS d FROM products"
     " ORDER BY embedding <=> CAST(:q AS vector) LIMIT :k"
 ).bindparams(bindparam("q", type_=Vector(DIMS)))
+# pg_settings lists hnsw.* only once the session has loaded pgvector's library.
+LOAD_PGVECTOR = text("SELECT '[1]'::vector")
+HAS_ITERATIVE_SCAN = text(
+    "SELECT EXISTS (SELECT 1 FROM pg_settings WHERE name = 'hnsw.iterative_scan')"
+)
 
 
 class MissingEmbeddingsError(RuntimeError):
@@ -62,7 +68,10 @@ class VectorRetriever:
             return []
         [q] = embed_texts(self._embedder, self._cache, [(QUERY_KEY, query_text(query))])
         with self._engine.begin() as conn:
+            conn.execute(LOAD_PGVECTOR)
             conn.execute(text(f"SET LOCAL hnsw.ef_search = {EF_SEARCH}"))
+            if conn.execute(HAS_ITERATIVE_SCAN).scalar_one():  # pgvector 0.8+
+                conn.execute(text("SET LOCAL hnsw.iterative_scan = off"))
             rows = conn.execute(SEARCH, {"q": q, "k": k}).all()
         return [pid for pid, _ in sorted(rows, key=lambda r: (r.d, r.product_id))]
 

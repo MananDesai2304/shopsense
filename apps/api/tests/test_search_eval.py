@@ -243,9 +243,9 @@ def test_run_with_oracle(tmp_path):  # 14
 @pytest.mark.parametrize(
     ("retriever", "files", "message"),
     [
-        ("nope", [], "unknown retriever 'nope'; known: bm25, stub, vector"),
-        ("stub", [], "data file not found: {d}/query.csv, {d}/label.csv"),
-        ("stub", ["query.csv"], "data file not found: {d}/label.csv"),
+        ("nope", [], "unknown retriever 'nope'; known: bm25, hybrid, stub, vector"),
+        ("stub", [], "data file not found: {query}, {label}"),
+        ("stub", ["query.csv"], "data file not found: {label}"),
     ],
 )
 def test_cli_errors(tmp_path, monkeypatch, capsys, retriever, files, message):  # 15
@@ -254,4 +254,7 @@ def test_cli_errors(tmp_path, monkeypatch, capsys, retriever, files, message):  
     for name in files:
         (tmp_path / name).write_text("\t".join(QUERY_HEADER) + "\n")
     assert main(["--retriever", retriever, "--data", str(tmp_path)]) == 1
-    assert capsys.readouterr().err == f"error: {message.format(d=tmp_path)}\n"
+    expected = message.format(
+        query=tmp_path / "query.csv", label=tmp_path / "label.csv"
+    )
+    assert capsys.readouterr().err == f"error: {expected}\n"
