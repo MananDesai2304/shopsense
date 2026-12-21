@@ -190,6 +190,8 @@ Each run writes two files to `evals/results/search/`, overwriting the previous r
 | Retriever | nDCG@10 | recall@20 | labelled@10 | Measured |
 | --- | --- | --- | --- | --- |
 | bm25 (`bm25s`, 4 fields) | 0.691 | 0.612 | 0.83 | 2026-12-07 (005c) |
+| vector (`gemini-embedding-2`, 1536) | 0.738 | 0.676 | 0.84 | 2026-12-21 (006d, re-measured) |
+| hybrid (RRF k=60, depth 100) | 0.748 | 0.672 | 0.86 | 2026-12-21 (006e) |
 
 Each new retriever adds a row here. The comparison and the decision go in decision record 0001
 (2026-12-03).
