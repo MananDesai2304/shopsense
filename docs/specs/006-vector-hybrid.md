@@ -262,14 +262,33 @@ Run order: migrate, then `embed_products` (pays for products), then
 | Retriever | nDCG@10 | recall@20 | labelled@10 | Cabinet and Drawer Pulls nDCG / recall | Sofa & Console Tables nDCG / recall | Measured |
 | --- | --- | --- | --- | --- | --- | --- |
 | bm25 | 0.691 | 0.612 | 0.83 | 0.305 / 0.063 | 0.483 / 0.100 | 2026-12-07 (005c) |
-| vector | 0.741 | 0.683 | 0.84 | 0.559 / 0.738 | 0.814 / 0.625 | 2026-12-10 (006d) |
-| hybrid | | | | | | (006e) |
+| vector | 0.738 | 0.676 | 0.84 | 0.544 / 0.725 | 0.812 / 0.650 | 2026-12-21 (re-measure) |
+| hybrid | 0.748 | 0.672 | 0.86 | 0.495 / 0.537 | 0.782 / 0.500 | 2026-12-21 (006e) |
 
 n for every row: nDCG 479, recall 379. Pulls: 5 and 4. Sofa & Console: 5 and 2.
 
-Search latency, vector: first run p50 589 ms / p95 701 ms (includes embedding each query
-through Vertex); cached run p50 9 ms / p95 22 ms (query embeddings from cache, so this is
-pgvector search alone).
+The vector row is a re-measure on the rebuilt dev database (pgvector 0.8.7). The 2026-12-10 run
+on the old machine gave 0.741 / 0.683. The small drift is HNSW approximation on a rebuilt index.
+
+`vector` sets `hnsw.iterative_scan = off` explicitly, because pgvector 1.0.0 turned it on by
+default. The test image and `compose.yaml` pin pgvector 0.8.7-pg16.
+
+Search latency, vector, 2026-12-21: p50 525 ms / p95 811 ms. Query embeddings were not cached on
+this machine, so this includes one Vertex call per query. Hybrid: p50 23 ms / p95 78 ms, build
+8.1 s. Every query embedding was a cache hit, so hybrid's figure leaves out the Vertex call and
+is not comparable to vector's. Earlier vector runs, 2026-12-10: first run p50 589 ms / p95 701 ms
+(includes embedding each query through Vertex); cached run p50 9 ms / p95 22 ms (pgvector search
+alone).
+
+Per-query comparison on nDCG@10 (n = 479, paired bootstrap, 10,000 resamples, seed 0):
+
+| Pair | Hybrid wins / losses / ties | Mean difference | 95% CI |
+| --- | --- | --- | --- |
+| hybrid − bm25 | 246 / 96 / 137 | +0.057 | [+0.042, +0.073] |
+| hybrid − vector | 166 / 150 / 163 | +0.011 | [−0.002, +0.023] |
+
+Hybrid beats bm25 clearly. Against vector the interval includes 0, so quality is a tie.
+Decision: [0001](../decisions/0001-retriever.md).
 
 **Target:** hybrid beats bm25 on both nDCG@10 and recall@20. No test enforces this, because the
 numbers can't be known before the run. If hybrid misses, the retrievers still merge, the table
@@ -292,8 +311,8 @@ It returns vectors that are not normalised, and it counts calls. No test reaches
 | 27 | In tests, constructing `VertexEmbedder` raises the guard's error (the autouse `no_google` fixture). | `test_no_google_guard` |
 | 28 | With an injected stub client, `VertexEmbedder.embed(["a", "b", "c"])` makes 3 `embed_content` calls, each with `model="gemini-embedding-2"`, exactly one `Content`, `output_dimensionality=1536` and no `task_type`. It returns 3 vectors in input order, even when the stub answers out of order. A 429 on one call is retried, and that call alone is sent again. | `test_vertex_request_shape` |
 | 29 | After `upgrade head`: the `vector` extension exists, `products.embedding` is a nullable `vector(1536)`, and `products_embedding_hnsw` is an HNSW index using `vector_cosine_ops`. Downgrading to `0001` removes the index and the column. | `test_migration_adds_embedding` |
-| 30 | `embed_products` on the 5-product fixture with `FakeEmbedder` fills every row with a unit vector. A second run makes 0 embedder calls. `--dry-run` prints the count and estimated tokens, makes no calls and writes nothing. | `test_embed_products` |
-| 31 | `vector` on the 5-product fixture ranks the blue velvet sofa first for `blue velvet sofa`, honours `k`, and returns distinct ids. | `test_vector_ranks` |
+| 30 | `embed_products` on the 8-row fixture (`products_sample.tsv`) with `FakeEmbedder` fills every row with a unit vector. A second run makes 0 embedder calls. `--dry-run` prints the count and estimated tokens, makes no calls and writes nothing. | `test_embed_products` |
+| 31 | `vector` on the 8-row fixture (`products_sample.tsv`) ranks the blue velvet sofa first for `blue velvet sofa`, honours `k`, and returns distinct ids. | `test_vector_ranks` |
 | 32 | With 150 embedded products, `search(q, 100)` returns 100 ids (`ef_search` is raised above pgvector's default of 40). | `test_vector_depth` |
 | 33 | The factory raises when any product has a NULL embedding, and the message names the count and the `embed_products` command. | `test_vector_requires_embeddings` |
 | 34 | Equal distances order by `product_id` ascending, and two runs give identical results. | `test_vector_deterministic` |
